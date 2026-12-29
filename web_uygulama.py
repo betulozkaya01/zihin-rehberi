@@ -1,0 +1,275 @@
+import os
+import re
+import json
+from datetime import datetime
+from pathlib import Path
+import pandas as pd
+import streamlit as st
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+# Sayfa ayarları
+st.set_page_config(
+    page_title="Zihin Rehberi - AI Psikolojik Destek",
+    page_icon="🌿",
+    layout="centered",
+)
+
+# API anahtarını bilgisayarda (.env) veya yayında (Streamlit Secrets) bul
+load_dotenv()
+api_key = os.getenv("GEMINI_API_KEY")
+if not api_key:
+    try:
+        api_key = st.secrets.get("GEMINI_API_KEY")
+    except Exception:
+        api_key = None
+
+if not api_key:
+    st.error("GEMINI_API_KEY bulunamadı! Bilgisayarda .env dosyanı, yayında ise Secrets ayarını kontrol et.")
+    st.stop()
+
+client = genai.Client(api_key=api_key)
+GUNLUK_DOSYASI = Path("gunluk_verisi.json")
+
+# Kriz güvenlik filtresi
+KRIZ_KELIMELERI = [
+    "intihar", "kendime zarar", "ölmek istiyorum",
+    "yaşamak istemiyorum", "hayatıma son"
+]
+
+def kriz_var_mi(metin: str) -> bool:
+    kucuk = metin.lower()
+    return any(kelime in kucuk for kelime in KRIZ_KELIMELERI)
+
+# Günlük verisini okuma ve kaydetme
+def gunluk_yukle() -> list[dict]:
+    if GUNLUK_DOSYASI.exists():
+        try:
+            return json.loads(GUNLUK_DOSYASI.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+    return []
+
+def gunluk_kaydet(kayitlar: list[dict]) -> None:
+    GUNLUK_DOSYASI.write_text(
+        json.dumps(kayitlar, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+
+# Bilgi tabanı yükleme (RAG)
+@st.cache_data
+def bilgi_tabani_yukle(klasor_yolu: str = "bilgi_tabani") -> list[str]:
+    parcalar = []
+    klasor = Path(klasor_yolu)
+    if not klasor.exists():
+        return parcalar
+    for dosya in klasor.glob("*.txt"):
+        icerik = dosya.read_text(encoding="utf-8")
+        bolumler = [b.strip() for b in icerik.split("\n\n") if b.strip()]
+        parcalar.extend(bolumler)
+    return parcalar
+
+def ilgili_bilgi_bul(mesaj: str, parcalar: list[str], en_fazla: int = 2) -> str:
+    if not parcalar:
+        return ""
+    mesaj_kelimeleri = set(re.findall(r"\w+", mesaj.lower()))
+    puanli = []
+    for parca in parcalar:
+        parca_kelimeleri = set(re.findall(r"\w+", parca.lower()))
+        ortak = len(mesaj_kelimeleri & parca_kelimeleri)
+        if ortak > 0:
+            puanli.append((ortak, parca))
+    puanli.sort(key=lambda x: x[0], reverse=True)
+    return "\n\n".join(p for _, p in puanli[:en_fazla])
+
+# Ekol talimatları
+EKOL_TALIMATLARI = {
+    "Serbest & Empatik": "Genel empatik destek ver, yargılamadan dinle ve kullanıcının duygusunu yansıt.",
+    "BDT Gözüyle": "Bilişsel Davranışçı Terapi (BDT) perspektifini kullan: otomatik düşünceleri, bilişsel çarpıtmaları fark ettir ve kanıt sorgulama sorusu sor.",
+    "ACT / Değerler": "Kabul ve Kararlılık Terapisi (ACT) perspektifini kullan: zor duyguları bastırmak yerine onlara yer açmayı ve değerlere uygun küçük bir adımı araştır.",
+    "Şema Farkındalığı": "Şema Terapi perspektifini kullan: olayın hangi temel duygusal ihtiyaca veya tekrarlayan örüntüye dokunmuş olabileceğini nazikçe sor.",
+}
+
+# Yan menü (Sol panel)
+with st.sidebar:
+    st.title("🌿 Zihin Rehberi")
+    secili_ekol = st.radio("Bakış Açısı (Ekol Seç):", list(EKOL_TALIMATLARI.keys()))
+
+    st.divider()
+    st.subheader("Hızlı Başlangıç")
+    hizli_mesaj = None
+    if st.button("🌬️ Acil Sakinleşme (2 dk)", use_container_width=True):
+        hizli_mesaj = "Şu an çok gerginim ve hızlıca sakinleşmek istiyorum. Bana adım adım bir nefes veya topraklama egzersizi yaptırır mısın?"
+    if st.button("🧠 Düşünce Analizi (BDT)", use_container_width=True):
+        hizli_mesaj = "Aklıma takılan olumsuz bir düşünceyi BDT yöntemiyle analiz etmek istiyorum. Nereden başlayalım?"
+    if st.button("🗣️ Zor Konuşma Provası", use_container_width=True):
+        hizli_mesaj = "Yakında zor bir konuşma yapmam gerekiyor ve sınır koymakta zorlanıyorum. Seninle rol yapma provası yapabilir miyiz?"
+
+    st.divider()
+    if st.button("🗑️ Sohbeti Temizle", use_container_width=True):
+        st.session_state.mesajlar = []
+        st.rerun()
+
+    st.caption(
+        "ℹ️ Bu uygulama bir öz-yardım aracıdır; tanı veya psikoterapi yerine geçmez. "
+        "Acil durumlarda **112** veya **Alo 183** hattına ulaşabilirsiniz."
+    )
+
+parcalar = bilgi_tabani_yukle()
+if "mesajlar" not in st.session_state:
+    st.session_state.mesajlar = []
+
+# 3 ana sekme
+sekme_sohbet, sekme_gunluk, sekme_rapor = st.tabs([
+    "💬 Sohbet & Prova",
+    "📓 Duygu Günlüğü",
+    "📄 Terapist Raporu"
+])
+
+# ==================== SEKME 1: SOHBET ====================
+with sekme_sohbet:
+    st.title("Bugün zihninde neler var?")
+    st.caption(f"Aktif mod: **{secili_ekol}**")
+
+    for mesaj in st.session_state.mesajlar:
+        with st.chat_message(mesaj["role"]):
+            st.markdown(mesaj["content"])
+
+    yeni_mesaj = st.chat_input("Duygunu veya aklından geçeni yaz...")
+    if hizli_mesaj:
+        yeni_mesaj = hizli_mesaj
+
+    if yeni_mesaj:
+        st.session_state.mesajlar.append({"role": "user", "content": yeni_mesaj})
+        with st.chat_message("user"):
+            st.markdown(yeni_mesaj)
+
+        if kriz_var_mi(yeni_mesaj):
+            kriz_cevabi = (
+                "Çok zor bir andan geçiyor olabilirsin ve bunu tek başına taşımak zorunda değilsin. "
+                "Lütfen hemen güvendiğin birine ulaş veya profesyonel destek al:\n\n"
+                "- **Acil Durumlar:** 112\n"
+                "- **Alo 183** Sosyal Destek Hattı"
+            )
+            with st.chat_message("assistant"):
+                st.warning(kriz_cevabi)
+            st.session_state.mesajlar.append({"role": "assistant", "content": kriz_cevabi})
+        else:
+            kaynak = ilgili_bilgi_bul(yeni_mesaj, parcalar)
+            sistem_talimati = f"""
+Sen empatik, yargılamayan bir öz-yardım ve psikolojik farkındalık asistanısın.
+Kuralların:
+1. Asla tıbbi tanı koyma veya ilaç önerme.
+2. Aktif yaklaşım: {EKOL_TALIMATLARI[secili_ekol]}
+3. Kısa, sıcak ve anlaşılır yanıtlar ver; sonunda kullanıcıya düşündürücü 1 nazik soru sor.
+"""
+            if kaynak:
+                sistem_talimati += f"\nİlgili kaynak notlar (öncelikle bunlardan faydalan):\n{kaynak}"
+
+            gecmis = []
+            for m in st.session_state.mesajlar[-10:]:
+                rol = "user" if m["role"] == "user" else "model"
+                gecmis.append(types.Content(role=rol, parts=[types.Part(text=m["content"])]))
+
+            with st.chat_message("assistant"):
+                with st.spinner("Düşünüyorum..."):
+                    try:
+                        cevap = client.models.generate_content(
+                            model="gemini-3.5-flash-lite",
+                            contents=gecmis,
+                            config=types.GenerateContentConfig(
+                                system_instruction=sistem_talimati,
+                                temperature=0.7,
+                            ),
+                        )
+                        yanit_metni = cevap.text
+                        st.markdown(yanit_metni)
+                        st.session_state.mesajlar.append({"role": "assistant", "content": yanit_metni})
+                    except Exception as hata:
+                        st.error(f"Sunucuda geçici bir yoğunluk oldu, lütfen birkaç saniye sonra tekrar dene. ({hata})")
+
+# ==================== SEKME 2: DUYGU GÜNLÜĞÜ ====================
+with sekme_gunluk:
+    st.header("Duygu & Tetikleyici Günlüğü")
+    st.write("Duygu yoğunluğunu ve tetikleyicilerini düzenli kaydetmek zamanla örüntülerini görmeni sağlar.")
+
+    with st.form("gunluk_formu", clear_on_submit=True):
+        duygu = st.selectbox("Baskın duygu:", ["Kaygılı", "Üzgün", "Öfkeli", "Yorgun / Tükenmiş", "Huzurlu", "Mutlu", "Karışık"])
+        puan = st.slider("İyi oluş puanın (1 = Çok zor, 10 = Çok iyi):", 1, 10, 5)
+        tetikleyici = st.text_input("Ne oldu? (Tetikleyici olay)")
+        dusunce = st.text_area("Aklından geçen otomatik düşünce neydi?")
+        kaydet_btn = st.form_submit_button("Günlüğe Kaydet")
+
+        if kaydet_btn:
+            kayitlar = gunluk_yukle()
+            kayitlar.append({
+                "tarih": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "duygu": duygu,
+                "puan": puan,
+                "tetikleyici": tetikleyici.strip() or "-",
+                "dusunce": dusunce.strip() or "-",
+                "ekol": secili_ekol,
+            })
+            gunluk_kaydet(kayitlar)
+            st.success("Kaydın eklendi!")
+
+    kayitlar = gunluk_yukle()
+    if kayitlar:
+        st.divider()
+        df = pd.DataFrame(kayitlar)
+        st.subheader("İyi Oluş Grafiği")
+        st.line_chart(df.set_index("tarih")["puan"])
+
+        st.subheader("Geçmiş Kayıtlar")
+        st.dataframe(df[["tarih", "duygu", "puan", "tetikleyici", "dusunce"]], use_container_width=True)
+    else:
+        st.info("Henüz kayıt yok. İlk duygu kaydını yukarıdan ekleyebilirsin.")
+
+# ==================== SEKME 3: TERAPİST RAPORU ====================
+with sekme_rapor:
+    st.header("Terapist Paylaşım Raporu")
+    st.write("Son günlük kayıtlarını ve sohbet notlarını terapistinle paylaşabileceğin özet bir rapora dönüştür.")
+
+    if st.button("✨ Özet Rapor Oluştur", type="primary"):
+        kayitlar = gunluk_yukle()
+        sohbet_ozeti = "\n".join(
+            f"{m['role'].upper()}: {m['content']}" for m in st.session_state.mesajlar[-12:]
+        )
+        if not kayitlar and not sohbet_ozeti:
+            st.warning("Önce en az bir günlük kaydı veya sohbet mesajı olmalı.")
+        else:
+            rapor_istemi = f"""
+Aşağıdaki duygu günlüğü kayıtlarına ve son sohbet özetine dayanarak, kullanıcının kendi psikoterapistine seans başında sunabileceği tarafsız, net ve profesyonel bir Türkçe özet rapor hazırla.
+Şu başlıkları kullan:
+1. Genel Duygu Eğilimi
+2. Öne Çıkan Tetikleyiciler
+3. Tekrarlayan Otomatik Düşünceler / Temalar
+4. Seansta Konuşulması Faydalı Olabilecek Sorular
+(Asla tıbbi tanı koyma.)
+
+Duygu Günlüğü:
+{json.dumps(kayitlar[-15:], ensure_ascii=False, indent=2)}
+
+Son Sohbet:
+{sohbet_ozeti}
+"""
+            with st.spinner("Rapor hazırlanıyor..."):
+                try:
+                    rapor_cevap = client.models.generate_content(
+                        model="gemini-3.5-flash-lite",
+                        contents=rapor_istemi,
+                    )
+                    st.session_state.son_rapor = rapor_cevap.text
+                except Exception as hata:
+                    st.error(f"Rapor oluşturulurken geçici bir hata oldu: {hata}")
+
+    if "son_rapor" in st.session_state and st.session_state.son_rapor:
+        st.markdown(st.session_state.son_rapor)
+        tarih_etiketi = datetime.now().strftime("%Y-%m-%d")
+        st.download_button(
+            label="📥 Raporu İndir (.txt)",
+            data=st.session_state.son_rapor.encode("utf-8"),
+            file_name=f"zihin_rehberi_rapor_{tarih_etiketi}.txt",
+            mime="text/plain; charset=utf-8",
+        )
