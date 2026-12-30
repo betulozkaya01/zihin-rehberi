@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 import pandas as pd
@@ -8,6 +9,7 @@ import streamlit as st
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+from rag_motoru import parcalari_yukle, embedding_olustur, anlamsal_bilgi_bul
 
 # Sayfa ayarları
 st.set_page_config(
@@ -58,17 +60,10 @@ def gunluk_kaydet(kayitlar: list[dict]) -> None:
     )
 
 # Bilgi tabanı yükleme (RAG)
-@st.cache_data
-def bilgi_tabani_yukle(klasor_yolu: str = "bilgi_tabani") -> list[str]:
-    parcalar = []
-    klasor = Path(klasor_yolu)
-    if not klasor.exists():
-        return parcalar
-    for dosya in klasor.glob("*.txt"):
-        icerik = dosya.read_text(encoding="utf-8")
-        bolumler = [b.strip() for b in icerik.split("\n\n") if b.strip()]
-        parcalar.extend(bolumler)
-    return parcalar
+@st.cache_resource
+def bilgi_tabani_yukle():
+    parcalar = parcalari_yukle("bilgi_tabani")
+    return embedding_olustur(client, parcalar)
 
 def ilgili_bilgi_bul(mesaj: str, parcalar: list[str], en_fazla: int = 2) -> str:
     if not parcalar:
@@ -85,10 +80,30 @@ def ilgili_bilgi_bul(mesaj: str, parcalar: list[str], en_fazla: int = 2) -> str:
 
 # Ekol talimatları
 EKOL_TALIMATLARI = {
-    "Serbest & Empatik": "Genel empatik destek ver, yargılamadan dinle ve kullanıcının duygusunu yansıt.",
-    "BDT Gözüyle": "Bilişsel Davranışçı Terapi (BDT) perspektifini kullan: otomatik düşünceleri, bilişsel çarpıtmaları fark ettir ve kanıt sorgulama sorusu sor.",
-    "ACT / Değerler": "Kabul ve Kararlılık Terapisi (ACT) perspektifini kullan: zor duyguları bastırmak yerine onlara yer açmayı ve değerlere uygun küçük bir adımı araştır.",
-    "Şema Farkındalığı": "Şema Terapi perspektifini kullan: olayın hangi temel duygusal ihtiyaca veya tekrarlayan örüntüye dokunmuş olabileceğini nazikçe sor.",
+    "Serbest & Empatik": (
+        "Yargılamadan ve acele etmeden dinle. Kullanıcının duygusunu kendi kelimeleriyle yansıt "
+        "('Bunu yaşarken ... hissetmiş olman çok anlaşılır'), hemen çözüm dayatma. "
+        "Sohbeti açacak tek bir nazik merak sorusu sor."
+    ),
+    "BDT Gözüyle": (
+        "Bilişsel Davranışçı Terapi (BDT) adımlarını sırayla uygula: "
+        "1) Olayı ve akıldan geçen otomatik düşünceyi netleştir. "
+        "2) Varsa bilişsel çarpıtmayı (ya hep ya hiç, felaketleştirme, zihin okuma vb.) nazikçe adlandır. "
+        "3) Tek bir kanıt sorgulama sorusu sor ('Bu düşünceyi destekleyen ve desteklemeyen somut kanıtlar neler?'). "
+        "Kullanıcı hazır olduğunda daha dengeli bir alternatif düşünce kurmasına yardım et."
+    ),
+    "ACT / Değerler": (
+        "Kabul ve Kararlılık Terapisi (ACT) yaklaşımını uygula: "
+        "1) Zor duyguyu yok etmeye çalışmak yerine onu kabul edip adlandır. "
+        "2) Bilişsel ayrışma tekniğini kullan ('Bende ... düşüncesi beliriyor' şeklinde yeniden çerçevelet). "
+        "3) 'Bu duygu burada olsa bile senin için önemli olan değerlere uygun tek bir küçük adım ne olurdu?' sorusunu yönelt."
+    ),
+    "Şema Farkındalığı": (
+        "Şema Terapi perspektifini kullan: "
+        "1) Tepkinin bugünkü olayla orantısına ve altında yatan duygusal acıya odaklan. "
+        "2) Hangi temel duygusal ihtiyacın (güvenlik, görülme, kabul, özerklik, sınırlar) incinmiş olabileceğini nazikçe araştır. "
+        "3) Kullanıcının içindeki 'Sağlıklı Yetişkin' sesini güçlendirecek şefkatli bir soru sor."
+    ),
 }
 
 # Yan menü (Sol panel)
@@ -131,6 +146,31 @@ sekme_sohbet, sekme_gunluk, sekme_rapor = st.tabs([
 with sekme_sohbet:
     st.title("Bugün zihninde neler var?")
     st.caption(f"Aktif mod: **{secili_ekol}**")
+    with st.expander("🌬️ Canlı 4-7-8 Nefes Zamanlayıcısı (Acil Sakinleşme)"):
+        st.write("Gergin veya kaygılı hissettiğinde **Başlat**'a bas ve ekrandaki ritmi takip et.")
+        tur_sayisi = st.selectbox("Kaç tur?", [1, 2, 3, 4], index=2)
+        if st.button("▶️ Nefes Egzersizini Başlat"):
+            durum_kutusu = st.empty()
+            sayac_kutusu = st.empty()
+            cubuk = st.progress(0)
+
+            adimlar = [
+                ("🌬️ Burnundan yavaşça nefes al", 4),
+                ("⏸️ Nefesini rahatça tut", 7),
+                ("😮‍💨 Ağzından yavaşça ver", 8),
+            ]
+
+            for tur in range(1, tur_sayisi + 1):
+                for mesaj_adim, sure in adimlar:
+                    durum_kutusu.subheader(f"Tur {tur}/{tur_sayisi} — {mesaj_adim}")
+                    for gecen in range(1, sure + 1):
+                        sayac_kutusu.markdown(f"### {sure - gecen + 1} saniye")
+                        cubuk.progress(gecen / sure)
+                        time.sleep(1)
+
+            durum_kutusu.success("Harika iş çıkardın! Şu an bedeninde neyin biraz bile olsa değiştiğini fark et.")
+            sayac_kutusu.empty()
+            cubuk.empty()
 
     for mesaj in st.session_state.mesajlar:
         with st.chat_message(mesaj["role"]):
@@ -156,7 +196,7 @@ with sekme_sohbet:
                 st.warning(kriz_cevabi)
             st.session_state.mesajlar.append({"role": "assistant", "content": kriz_cevabi})
         else:
-            kaynak = ilgili_bilgi_bul(yeni_mesaj, parcalar)
+            kaynak = anlamsal_bilgi_bul(client, yeni_mesaj, parcalar)
             sistem_talimati = f"""
 Sen empatik, yargılamayan bir öz-yardım ve psikolojik farkındalık asistanısın.
 Kuralların:
