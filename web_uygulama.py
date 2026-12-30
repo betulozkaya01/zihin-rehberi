@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+from supabase import create_client
 from datetime import datetime
 from pathlib import Path
 import pandas as pd
@@ -70,7 +71,32 @@ def kriz_var_mi(client, metin: str) -> bool:
         return False
 
 # Günlük verisini okuma ve kaydetme
-def gunluk_yukle() -> list[dict]:
+def gizli_deger_al(isim: str):
+    deger = os.getenv(isim)
+    if not deger:
+        try:
+            deger = st.secrets.get(isim)
+        except Exception:
+            deger = None
+    return deger
+
+SUPABASE_URL = gizli_deger_al("SUPABASE_URL")
+SUPABASE_KEY = gizli_deger_al("SUPABASE_KEY")
+supabase = create_client(SUPABASE_URL, SUPABASE_KEY) if (SUPABASE_URL and SUPABASE_KEY) else None
+
+def gunluk_yukle(kullanici_kodu: str = "misafir") -> list[dict]:
+    if supabase:
+        try:
+            cevap = (
+                supabase.table("gunluk_kayitlari")
+                .select("*")
+                .eq("kullanici_kodu", kullanici_kodu)
+                .order("created_at")
+                .execute()
+            )
+            return cevap.data or []
+        except Exception:
+            return []
     if GUNLUK_DOSYASI.exists():
         try:
             return json.loads(GUNLUK_DOSYASI.read_text(encoding="utf-8"))
@@ -78,7 +104,13 @@ def gunluk_yukle() -> list[dict]:
             return []
     return []
 
-def gunluk_kaydet(kayitlar: list[dict]) -> None:
+def gunluk_kaydet(yeni_kayit: dict, kullanici_kodu: str = "misafir") -> None:
+    if supabase:
+        kayit = {"kullanici_kodu": kullanici_kodu, **yeni_kayit}
+        supabase.table("gunluk_kayitlari").insert(kayit).execute()
+        return
+    kayitlar = gunluk_yukle(kullanici_kodu)
+    kayitlar.append(yeni_kayit)
     GUNLUK_DOSYASI.write_text(
         json.dumps(kayitlar, ensure_ascii=False, indent=2),
         encoding="utf-8"
@@ -134,6 +166,7 @@ EKOL_TALIMATLARI = {
 # Yan menü (Sol panel)
 with st.sidebar:
     st.title("🌿 Zihin Rehberi")
+    kullanici_kodu = st.text_input("Kişisel Kodun (Günlük için):", value="misafir").strip() or "misafir"
     secili_ekol = st.radio("Bakış Açısı (Ekol Seç):", list(EKOL_TALIMATLARI.keys()))
 
     st.divider()
@@ -268,19 +301,18 @@ with sekme_gunluk:
         kaydet_btn = st.form_submit_button("Günlüğe Kaydet")
 
         if kaydet_btn:
-            kayitlar = gunluk_yukle()
-            kayitlar.append({
+            yeni_kayit = {
                 "tarih": datetime.now().strftime("%Y-%m-%d %H:%M"),
                 "duygu": duygu,
                 "puan": puan,
                 "tetikleyici": tetikleyici.strip() or "-",
                 "dusunce": dusunce.strip() or "-",
                 "ekol": secili_ekol,
-            })
-            gunluk_kaydet(kayitlar)
-            st.success("Kaydın eklendi!")
+            }
+            gunluk_kaydet(yeni_kayit, kullanici_kodu)
+            st.success("Kaydın güvenle kaydedildi!")
 
-    kayitlar = gunluk_yukle()
+            kayitlar = gunluk_yukle(kullanici_kodu)
     if kayitlar:
         st.divider()
         df = pd.DataFrame(kayitlar)
