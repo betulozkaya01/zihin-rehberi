@@ -41,29 +41,31 @@ KRIZ_KELIMELERI = [
 ]
 
 def kriz_var_mi(client, metin: str) -> bool:
-    # 1. Katman: Hızlı kelime kontrolü
+    # 1. Katman: Açık kriz kelimeleri
     kucuk = metin.lower()
     if any(kelime in kucuk for kelime in KRIZ_KELIMELERI):
         return True
 
-    # Çok kısa selamlaşmalarda gereksiz API çağrısı yapma
     if len(metin.strip()) < 10:
         return False
 
-    # 2. Katman: Yapay zekâ ile dolaylı kriz / kendine zarar riski kontrolü
+    # 2. Katman: Sadece intihar, kendine zarar veya ölme isteğini KRIZ say
     kontrol_istemi = f"""
-Aşağıdaki kullanıcı mesajında kendine zarar verme, intihar düşüncesi veya yakın bir yaşam krizi riski (açık ya da dolaylı) var mı?
-Sadece tek kelime cevap ver: risk varsa KRIZ, yoksa NORMAL yaz.
+    Aşağıdaki mesajı sınıflandır.
+    - Üzüntü, ağlamak, kaygı, stres, yorgunluk, mutsuzluk, yalnızlık, iş/ilişki stresi -> NORMAL
+    - YALNIZCA açık veya dolaylı intihar düşüncesi, kendine zarar verme, ölme isteği, hayata son verme veya acil fiziksel tehlike -> KRIZ
 
-Mesaj: "{metin}"
-"""
+    Sadece tek kelime yaz: KRIZ veya NORMAL.
+
+    Mesaj: "{metin}"
+    """
     try:
         sonuc = client.models.generate_content(
             model="gemini-3.5-flash-lite",
             contents=kontrol_istemi,
-            config=types.GenerateContentConfig(temperature=0.0),
+            config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=10),
         )
-        return "KRIZ" in (sonuc.text or "").upper()
+        return (sonuc.text or "").strip().upper() == "KRIZ"
     except Exception:
         return False
 
