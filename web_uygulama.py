@@ -208,7 +208,7 @@ with sekme_sohbet:
         with st.chat_message("user"):
             st.markdown(yeni_mesaj)
 
-        if kriz_var_mi(yeni_mesaj):
+        if kriz_var_mi(client, yeni_mesaj):
             kriz_cevabi = (
                 "Çok zor bir andan geçiyor olabilirsin ve bunu tek başına taşımak zorunda değilsin. "
                 "Lütfen hemen güvendiğin birine ulaş veya profesyonel destek al:\n\n"
