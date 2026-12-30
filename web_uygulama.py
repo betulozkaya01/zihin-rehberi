@@ -220,14 +220,14 @@ with sekme_sohbet:
             st.session_state.mesajlar.append({"role": "assistant", "content": kriz_cevabi})
         else:
             kaynak = anlamsal_bilgi_bul(client, yeni_mesaj, parcalar)
-           sistem_talimati = f"""
-Sen empatik, yargılamayan bir öz-yardım ve psikolojik farkındalık asistanısın.
-Kuralların:
-1. Asla tıbbi tanı koyma veya ilaç önerme.
-2. Aktif yaklaşım: {EKOL_TALIMATLARI[secili_ekol]}
-3. Kısa, sıcak ve anlaşılır yanıtlar ver; sonunda kullanıcıya düşündürücü 1 nazik soru sor.
-4. Yalnızca akıcı ve temiz Türkçe kullan; asla yabancı alfabe veya alakasız karakter ekleme.
-"""
+            sistem_talimati = f"""
+            Sen empatik, yargılamayan bir öz-yardım ve psikolojik farkındalık asistanısın.
+            Kuralların:
+            1. Asla tıbbi tanı koyma veya ilaç önerme.
+            2. Aktif yaklaşım: {EKOL_TALIMATLARI[secili_ekol]}
+            3. Kısa, sıcak ve anlaşılır yanıtlar ver; sonunda kullanıcıya düşündürücü 1 nazik soru sor.
+            4. Yalnızca akıcı ve temiz Türkçe kullan; asla yabancı alfabe veya alakasız karakter ekleme.
+            """
             if kaynak:
                 sistem_talimati += f"\nİlgili kaynak notlar (öncelikle bunlardan faydalan):\n{kaynak}"
 
