@@ -312,7 +312,7 @@ with sekme_gunluk:
             gunluk_kaydet(yeni_kayit, kullanici_kodu)
             st.success("Kaydın güvenle kaydedildi!")
 
-            kayitlar = gunluk_yukle(kullanici_kodu)
+    kayitlar = gunluk_yukle(kullanici_kodu)
     if kayitlar:
         st.divider()
         df = pd.DataFrame(kayitlar)
