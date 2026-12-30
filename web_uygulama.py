@@ -40,9 +40,32 @@ KRIZ_KELIMELERI = [
     "yaşamak istemiyorum", "hayatıma son"
 ]
 
-def kriz_var_mi(metin: str) -> bool:
+def kriz_var_mi(client, metin: str) -> bool:
+    # 1. Katman: Hızlı kelime kontrolü
     kucuk = metin.lower()
-    return any(kelime in kucuk for kelime in KRIZ_KELIMELERI)
+    if any(kelime in kucuk for kelime in KRIZ_KELIMELERI):
+        return True
+
+    # Çok kısa selamlaşmalarda gereksiz API çağrısı yapma
+    if len(metin.strip()) < 10:
+        return False
+
+    # 2. Katman: Yapay zekâ ile dolaylı kriz / kendine zarar riski kontrolü
+    kontrol_istemi = f"""
+Aşağıdaki kullanıcı mesajında kendine zarar verme, intihar düşüncesi veya yakın bir yaşam krizi riski (açık ya da dolaylı) var mı?
+Sadece tek kelime cevap ver: risk varsa KRIZ, yoksa NORMAL yaz.
+
+Mesaj: "{metin}"
+"""
+    try:
+        sonuc = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=kontrol_istemi,
+            config=types.GenerateContentConfig(temperature=0.0),
+        )
+        return "KRIZ" in (sonuc.text or "").upper()
+    except Exception:
+        return False
 
 # Günlük verisini okuma ve kaydetme
 def gunluk_yukle() -> list[dict]:
@@ -197,12 +220,13 @@ with sekme_sohbet:
             st.session_state.mesajlar.append({"role": "assistant", "content": kriz_cevabi})
         else:
             kaynak = anlamsal_bilgi_bul(client, yeni_mesaj, parcalar)
-            sistem_talimati = f"""
+           sistem_talimati = f"""
 Sen empatik, yargılamayan bir öz-yardım ve psikolojik farkındalık asistanısın.
 Kuralların:
 1. Asla tıbbi tanı koyma veya ilaç önerme.
 2. Aktif yaklaşım: {EKOL_TALIMATLARI[secili_ekol]}
 3. Kısa, sıcak ve anlaşılır yanıtlar ver; sonunda kullanıcıya düşündürücü 1 nazik soru sor.
+4. Yalnızca akıcı ve temiz Türkçe kullan; asla yabancı alfabe veya alakasız karakter ekleme.
 """
             if kaynak:
                 sistem_talimati += f"\nİlgili kaynak notlar (öncelikle bunlardan faydalan):\n{kaynak}"
